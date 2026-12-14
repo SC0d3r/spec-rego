@@ -9,6 +9,7 @@
 
 import { CODES, RegoError, regoError } from '../core/errors.js';
 import { evalLiteral, evaluate } from '../core/eval.js';
+import { Env } from '../core/env.js';
 import { defineNode, defineSyntax } from '../core/registry.js';
 import { equal, keyOf, objectOf } from '../core/value.js';
 import { parseBodyImpl } from '../parser/body.js';
@@ -19,10 +20,53 @@ const CONFLICT_MESSAGE = 'object keys must be unique';
 function parseObjectCompr(p, first, open) {
   const [key, value] = first;
   const body = parseBodyImpl(p, '}');
+  if (body.length === 0) p.fail('unexpected } token');
   return { kind: 'ObjectCompr', text: p.text(open), key, value, body };
 }
 
 defineSyntax('comprehension', 'object', parseObjectCompr);
+
+// The names a `:=` target declares: a variable, or every variable of an array/object pattern.
+function collectVars(term, out) {
+  if (term === null || term === undefined) return;
+  if (term.kind === 'Var') out.add(term.name);
+  else if (term.kind === 'ArrayTerm') for (const item of term.items) collectVars(item, out);
+  else if (term.kind === 'ObjectTerm') for (const [key, value] of term.entries) { collectVars(key, out); collectVars(value, out); }
+}
+
+const isAssign = (literal) => literal.kind === 'Expr' && literal.term?.kind === 'Call'
+  && literal.term.target?.kind === 'builtin' && literal.term.target.name === 'assign';
+
+// Every name the body declares, over its `And`/`Or` structure but never inside a nested comprehension's body.
+function declaredIn(body, out) {
+  for (const literal of body) {
+    if (literal === null || literal === undefined) continue;
+    if (literal.kind === 'And' || literal.kind === 'Or') {
+      declaredIn(literal.left ?? [], out);
+      declaredIn(literal.right ?? [], out);
+    } else if (literal.kind === 'Some') {
+      for (const term of literal.vars) collectVars(term, out);
+    } else if (literal.kind === 'SomeIn') {
+      collectVars(literal.key, out);
+      collectVars(literal.value, out);
+    } else if (isAssign(literal)) {
+      collectVars(literal.term.args[0], out);
+    }
+  }
+  return out;
+}
+
+// The env without the declarations: same context and bindings, outermost first so inner precedence stays.
+function withoutDeclarations(env, declared) {
+  if (declared.size === 0) return env;
+  let out = Env.of(env.ctx);
+  const names = env.names();
+  for (let i = names.length - 1; i >= 0; i -= 1) {
+    const name = names[i];
+    if (!declared.has(name)) out = out.bind(name, env.lookup(name));
+  }
+  return out;
+}
 
 const isBuiltinEvalError = (err) => err instanceof RegoError
   && (err.code === CODES.evalType || err.code === CODES.evalBuiltin);
@@ -57,9 +101,11 @@ function* bodyEnvironments(body, env, at) {
 
 /** The object of every [key, value] the body holds under, a key with two different values a conflict. */
 function* evalObjectCompr(node, env) {
+  const declared = declaredIn(node.body, new Set());
+  const scope = withoutDeclarations(env, declared);
   const pairs = [];
   const seen = new Map();
-  for (const entryEnv of bodyEnvironments(node.body, env, 0)) {
+  for (const entryEnv of bodyEnvironments(node.body, scope, 0)) {
     for (const [key] of evaluate(node.key, entryEnv)) {
       for (const [value] of evaluate(node.value, entryEnv)) {
         const id = keyOf(key);
