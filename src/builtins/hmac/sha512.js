@@ -75,14 +75,7 @@ function sha512Block(state, data, offset) {
   const words = [];
   for (let i = 0; i < 16; i += 1) words.push(read64be(data, offset + i * 8));
   const w = schedule(words);
-  let a = state[0];
-  let b = state[1];
-  let c = state[2];
-  let d = state[3];
-  let e = state[4];
-  let f = state[5];
-  let g = state[6];
-  let h = state[7];
+  let [a, b, c, d, e, f, g, h] = state;
   for (let i = 0; i < 80; i += 1) {
     const s1 = rotr(e, 14) ^ rotr(e, 18) ^ rotr(e, 41);
     const ch = (e & f) ^ (~e & g & MASK);
