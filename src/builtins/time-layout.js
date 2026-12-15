@@ -1,12 +1,9 @@
 // L091-time-layout: time.parse_ns and time.format with Go's reference layouts, in UTC. Its row is in DESIGN.md
-// "Leaves". The seed's stub: everything it registers throws this leaf's not-implemented RegoError; the leaf's pull
-// request replaces it whole.
+// "Leaves". The parsing loop lives in time-layout/parse.js and the formatting loop in time-layout/format.js.
 
-import { notImplemented } from '../core/errors.js';
 import { defineBuiltin } from '../core/registry.js';
+import { formatTime } from './time-layout/format.js';
+import { parseNs } from './time-layout/parse.js';
 
-const LEAF = 'L091-time-layout';
-const stub = () => notImplemented(LEAF);
-
-defineBuiltin('time.parse_ns', { fn: stub });
-defineBuiltin('time.format', { fn: stub });
+defineBuiltin('time.parse_ns', { fn: parseNs });
+defineBuiltin('time.format', { fn: formatTime });
